@@ -1,0 +1,54 @@
+name: render
+run-name: render ${{ inputs.job_id }}
+on:
+  workflow_dispatch:
+    inputs:
+      job_id: { required: true }
+      map: { required: true }
+      scene: { required: true }
+permissions:
+  contents: write
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: Install Lune
+        run: |
+          curl -sSfLo /tmp/lune.zip https://github.com/lune-org/lune/releases/download/v0.10.4/lune-0.10.4-linux-x86_64.zip
+          sudo unzip -q /tmp/lune.zip -d /usr/local/bin
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-dejavu-core libxi6 libxkbcommon0 libsm6 libxrender1 libxxf86vm1 libxfixes3 libgl1
+          pip install bpy==5.1.0
+      - name: Get clips and Roblox assets
+        env:
+          SCENE: ${{ inputs.scene }}
+          MAP: ${{ inputs.map }}
+          ROBLOX_API_KEY: ${{ secrets.ROBLOX_API_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          printf '%s' "$SCENE" > scene.json
+          i=0
+          for id in $(jq -r '.clips[]? | select(test("^r[a-z0-9]+$"))' scene.json); do
+            gh release download "$id" -R "$GITHUB_REPOSITORY" -p video.mp4 -O "clips_$i.mp4"
+            mkdir -p clips && mv "clips_$i.mp4" "clips/$i.mp4"
+            i=$((i+1))
+          done
+          python render/assets.py "maps/$MAP" scene.json
+      - name: Render
+        env:
+          SCENE: ${{ inputs.scene }}
+          MAP: ${{ inputs.map }}
+        run: |
+          printf '%s' "$SCENE" > scene.json
+          python render/render.py "maps/$MAP" scene.json video.mp4
+      - name: Publish mp4
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JOB: ${{ inputs.job_id }}
+        run: gh release create "$JOB" video.mp4 --title "$JOB" --notes-file scripts.log
